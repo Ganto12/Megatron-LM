@@ -1191,6 +1191,15 @@ def _get_megatron_emerging_optimizer(
     return ChainedOptimizer(results)
 
 
+def _omit_empty_local_shards(param_groups: List[Dict]) -> List[Dict]:
+    """Drop empty local shards from MFSDP v2 param groups."""
+    for param_group in param_groups:
+        param_group['params'] = [
+            parameter for parameter in param_group['params'] if parameter.to_local().numel() > 0
+        ]
+    return [param_group for param_group in param_groups if param_group['params']]
+
+
 def _get_megatron_fsdp_emerging_optimizer(
     config: OptimizerConfig,
     model_chunks: List[MegatronModule],
@@ -1437,15 +1446,7 @@ def get_megatron_optimizer(
                     # TE FusedAdam can skip pending updates when a group ends in an empty tensor:
                     # https://github.com/NVIDIA/TransformerEngine/issues/3207.
                     # Empty local shards have no optimizer state or data to update, so omit them.
-                    for param_group in param_groups:
-                        param_group['params'] = [
-                            parameter
-                            for parameter in param_group['params']
-                            if parameter.to_local().numel() > 0
-                        ]
-                    param_groups = [
-                        param_group for param_group in param_groups if param_group['params']
-                    ]
+                    param_groups = _omit_empty_local_shards(param_groups)
                 # MFSDP v2 owns its sharded parameter and gradient storage, so
                 # FullyShardedOptimizer does not need DDP param-and-grad buffers.
                 buffers = None
