@@ -40,7 +40,7 @@ from megatron.core.inference.inference_request import (
     DynamicVLMInferenceRequest,
     Status,
 )
-from megatron.core.inference.sampling_params import MIN_SAMPLING_TEMPERATURE, SamplingParams
+from megatron.core.inference.sampling_params import SamplingParams
 from megatron.core.inference.text_generation_controllers.text_generation_controller import (
     AsyncScheduleForwardState,
     DecodeOnly,
@@ -1931,9 +1931,15 @@ def _instrument_scenario_runtime(env, scenario, runtime, teacher_tokens=None):
                     logits, temperature, top_k, top_p, **filter_kwargs
                 )
                 finite = torch.isfinite(filtered)
-                scaled = logits.clone()
-                if temperature != 1.0:
-                    scaled.div_(max(temperature, MIN_SAMPLING_TEMPERATURE))
+                if top_k == 1:
+                    # Greedy takes no temperature: 0 at the lowest-index argmax.
+                    scaled = torch.full_like(logits, float("-inf"), dtype=torch.float32)
+                    scaled.scatter_(-1, logits.argmax(dim=-1, keepdim=True), 0.0)
+                else:
+                    # filter_logits scales in fp32 whatever the logits' dtype.
+                    scaled = logits.to(torch.float32, copy=True)
+                    if temperature != 1.0:
+                        scaled.div_(temperature)
                 runtime["sampling-filter-rows"] += finite.shape[0]
                 runtime["sampling-filter-nonempty-rows"] += int(finite.any(dim=-1).sum().item())
                 runtime["temperature-scale-exact-rows"] += (
