@@ -1064,13 +1064,18 @@ class DynamicInferenceContext(MTPContextMixin, BaseInferenceContext):
             and model_config.inference_moe_token_dispatcher_type == 'nccl'
         )
 
-        # Are optimized MoE layers using the NVLS dispatcher? Even EP=1 needs
-        # this flag so the dispatcher receives the real-token-count tensor and
-        # can mask CUDA-graph padding before its communication-free early return.
+        # Are MoE layers using the NVLS dispatcher? It gathers over the tp_ep group,
+        # so it is active when that group has more than one rank (EP > 1, or EP == 1
+        # with ETP > 1). Optimized MoE layers also need the flag at a single rank, so
+        # the dispatcher receives the real-token-count tensor and can mask CUDA-graph
+        # padding before its communication-free early return.
         self._nvls_dispatcher = (
             has_moe_layers
-            and model_config.transformer_impl == "inference_optimized"
             and model_config.inference_moe_token_dispatcher_type == 'nvls'
+            and (
+                get_pg_size(self.expert_tensor_and_model_parallel_group) > 1
+                or model_config.transformer_impl == "inference_optimized"
+            )
         )
 
         # are we using the training a2a dispatcher for MoEs?
